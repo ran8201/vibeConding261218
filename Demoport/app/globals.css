@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/* 강판이 열을 받으며 생기는 변색에서 가져온 색 */
+@theme {
+  --color-steel: #e3e8eb;
+  --color-plate: #aab6be;
+  --color-weld: #d3dade;
+  --color-ink: #1a2c3d;
+  --color-straw: #d9b45c;
+  --color-bronze: #a9663b;
+  --color-violet: #694a85;
+  --color-blue: #235180;
+  --font-sans: var(--font-gothic-a1), sans-serif;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    background: var(--color-steel);
+    color: var(--color-ink);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-violet);
+    outline-offset: 3px;
+  }
+}
+
+.weld-pass {
+  animation: lay-pass 350ms ease-out backwards;
+}
+
+@keyframes lay-pass {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .weld-pass {
+    animation: none;
+  }
+}
