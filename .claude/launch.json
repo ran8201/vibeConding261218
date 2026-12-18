@@ -12,6 +12,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "Demoport", "run", "dev"],
       "port": 3001
+    },
+    {
+      "name": "game01",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "game01", "run", "dev"],
+      "port": 3002
     }
   ]
 }
