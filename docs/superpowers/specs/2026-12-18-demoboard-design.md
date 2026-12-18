@@ -20,11 +20,13 @@
 비밀번호 찾기, 여러 게시판, 파일 첨부, 관리자 기능.
 
 ## 접근 방식
-- **SQLite + 직접 만든 로그인 (선택):** 별도 설치 없이 실행된다. 서버리스 배포에는 DB 교체가 필요하다.
+2026-12-18 변경: 사용자 요청으로 SQLite 대신 Neon PostgreSQL을 쓴다. 로그인은 그대로 직접 구현한 것을 쓴다.
+
+- **SQLite + 직접 만든 로그인 (처음 선택):** 별도 설치 없이 실행된다. 서버리스 배포에는 DB 교체가 필요하다.
 - PostgreSQL + 인증 라이브러리: 배포에 유리하지만 준비할 것이 많다.
 
 ## 구현자가 정한 것
-- SQLite는 Node 24 내장 `node:sqlite`, 비밀번호 해시는 `node:crypto`의 scrypt.
+- DB 연결은 `@neondatabase/serverless`(HTTP), 테스트는 메모리 PostgreSQL인 PGlite, 비밀번호 해시는 `node:crypto`의 scrypt.
 - 길이 제한: 비밀번호 128자, 제목 100자, 본문 10,000자, 댓글 1,000자. 세션 7일.
 - 댓글은 수정 없이 본인 삭제만 제공한다.
 - 디자인: 교실의 초록 게시판과 그 위에 붙인 흰 종이. 제목은 Do Hyeon, 본문은 IBM Plex Sans KR.

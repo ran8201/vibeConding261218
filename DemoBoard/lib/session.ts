@@ -19,7 +19,7 @@ export async function requireUser(next = "/") {
 }
 
 export async function startSession(userId: number) {
-  const token = createSession(getDb(), userId);
+  const token = await createSession(getDb(), userId);
   // http로 접속하는 로컬 실행에서도 로그인이 유지되도록 https일 때만 secure를 켠다.
   const secure = (await headers()).get("x-forwarded-proto") === "https";
   (await cookies()).set(COOKIE, token, {
@@ -34,6 +34,6 @@ export async function startSession(userId: number) {
 export async function endSession() {
   const store = await cookies();
   const token = store.get(COOKIE)?.value;
-  if (token) deleteSession(getDb(), token);
+  if (token) await deleteSession(getDb(), token);
   store.delete(COOKIE);
 }

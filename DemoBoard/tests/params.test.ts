@@ -4,7 +4,8 @@ import { parseId, safeNext } from "../lib/params.ts";
 
 test("글 번호는 양의 정수만 받는다", () => {
   assert.equal(parseId("12"), 12);
-  for (const value of ["0", "-1", "1.5", "abc", "", "9".repeat(20), null]) {
+  assert.equal(parseId("2147483647"), 2147483647);
+  for (const value of ["0", "-1", "1.5", "abc", "", "2147483648", "9".repeat(20), null]) {
     assert.equal(parseId(value), null);
   }
 });

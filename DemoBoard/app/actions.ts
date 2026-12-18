@@ -29,7 +29,7 @@ export type CommentState = { error?: string; content?: string };
 
 function text(form: FormData, name: string) {
   const value = form.get(name);
-  return typeof value === "string" ? value.replace(/\r\n/g, "\n") : "";
+  return typeof value === "string" ? value.replace(/\r\n/g, "\n").replaceAll("\0", "") : "";
 }
 
 export async function signupAction(_: AuthState, form: FormData): Promise<AuthState> {
@@ -63,8 +63,8 @@ export async function savePostAction(_: PostState, form: FormData): Promise<Post
 
   let savedId = id;
   if (savedId === null) {
-    savedId = createPost(getDb(), user.id, title, content);
-  } else if (!updatePost(getDb(), savedId, user.id, title, content)) {
+    savedId = await createPost(getDb(), user.id, title, content);
+  } else if (!(await updatePost(getDb(), savedId, user.id, title, content))) {
     return { message: "삭제된 글이거나 수정할 권한이 없습니다.", title, content };
   }
   revalidatePath("/", "layout");
@@ -74,7 +74,7 @@ export async function savePostAction(_: PostState, form: FormData): Promise<Post
 export async function deletePostAction(form: FormData) {
   const user = await requireUser();
   const id = parseId(form.get("id"));
-  if (id) deletePost(getDb(), id, user.id);
+  if (id) await deletePost(getDb(), id, user.id);
   revalidatePath("/", "layout");
   redirect("/");
 }
@@ -88,7 +88,7 @@ export async function createCommentAction(
   const content = text(form, "content").trim();
   const error = validateComment(content);
   if (error) return { error, content };
-  if (!postId || !createComment(getDb(), postId, user.id, content)) {
+  if (!postId || !(await createComment(getDb(), postId, user.id, content))) {
     return { error: "삭제된 글에는 댓글을 쓸 수 없습니다.", content };
   }
   revalidatePath("/", "layout");
@@ -98,10 +98,11 @@ export async function createCommentAction(
 export async function deleteCommentAction(form: FormData) {
   const user = await requireUser();
   const id = parseId(form.get("id"));
-  if (id) deleteComment(getDb(), id, user.id);
+  if (id) await deleteComment(getDb(), id, user.id);
   revalidatePath("/", "layout");
 }
 
 export async function addViewAction(postId: number) {
-  if (Number.isSafeInteger(postId)) addView(getDb(), postId);
+  const id = parseId(String(postId));
+  if (id) await addView(getDb(), id);
 }

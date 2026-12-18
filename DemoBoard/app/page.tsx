@@ -24,8 +24,8 @@ function listUrl(query: string, page: number) {
 
 export default async function Home({ searchParams }: PageProps<"/">) {
   const params = await searchParams;
-  const query = typeof params.q === "string" ? params.q.trim().slice(0, 100) : "";
-  const { posts, total, page, pageCount } = listPosts(getDb(), {
+  const query = typeof params.q === "string" ? params.q.replaceAll("\0", "").trim().slice(0, 100) : "";
+  const { posts, total, page, pageCount } = await listPosts(getDb(), {
     query,
     page: Number(params.page),
   });

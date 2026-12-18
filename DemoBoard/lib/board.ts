@@ -1,5 +1,7 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "./db.ts";
 import { COMMENT_MAX, CONTENT_MAX, PAGE_SIZE, TITLE_MAX } from "./limits.ts";
+
+const epochMs = (column: string) => `(extract(epoch FROM ${column}) * 1000)::float8`;
 
 export type PostSummary = {
   id: number;
@@ -52,110 +54,107 @@ export function validateComment(content: string): string | null {
   return null;
 }
 
-export function listPosts(
-  db: DatabaseSync,
+export async function listPosts(
+  db: Db,
   { query, page }: { query: string; page: number },
 ) {
   const like = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
-  const where = `WHERE title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\'`;
-  const total = Number(
-    db.prepare(`SELECT COUNT(*) AS n FROM posts ${where}`).get(like, like)!.n,
-  );
+  const where = "WHERE title ILIKE $1 OR content ILIKE $1";
+  const [{ n }] = await db(`SELECT COUNT(*)::int AS n FROM posts ${where}`, [like]);
+  const total = Number(n);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const current = Math.min(Math.max(1, Math.trunc(page) || 1), pageCount);
-  const posts = db
-    .prepare(
-      `SELECT posts.id, title, username AS author, views, posts.created_at AS createdAt,
-         (SELECT COUNT(*) FROM comments WHERE post_id = posts.id) AS commentCount
-       FROM posts JOIN users ON users.id = posts.user_id
-       ${where} ORDER BY posts.id DESC LIMIT ? OFFSET ?`,
-    )
-    .all(like, like, PAGE_SIZE, (current - 1) * PAGE_SIZE)
-    .map((row) => ({ ...row }) as PostSummary);
+  const posts = (await db(
+    `SELECT posts.id, title, username AS author, views, ${epochMs("posts.created_at")} AS "createdAt",
+       (SELECT COUNT(*)::int FROM comments WHERE post_id = posts.id) AS "commentCount"
+     FROM posts JOIN users ON users.id = posts.user_id
+     ${where} ORDER BY posts.id DESC LIMIT $2 OFFSET $3`,
+    [like, PAGE_SIZE, (current - 1) * PAGE_SIZE],
+  )) as PostSummary[];
   return { posts, total, page: current, pageCount };
 }
 
-export function getPost(db: DatabaseSync, id: number): Post | null {
-  const row = db
-    .prepare(
-      `SELECT posts.id, user_id AS userId, username AS author, title, content, views,
-         posts.created_at AS createdAt, updated_at AS updatedAt
-       FROM posts JOIN users ON users.id = posts.user_id WHERE posts.id = ?`,
-    )
-    .get(id);
-  return row ? ({ ...row } as Post) : null;
+export async function getPost(db: Db, id: number): Promise<Post | null> {
+  const [row] = await db(
+    `SELECT posts.id, user_id AS "userId", username AS author, title, content, views,
+       ${epochMs("posts.created_at")} AS "createdAt", ${epochMs("updated_at")} AS "updatedAt"
+     FROM posts JOIN users ON users.id = posts.user_id WHERE posts.id = $1`,
+    [id],
+  );
+  return (row as Post | undefined) ?? null;
 }
 
-export function createPost(
-  db: DatabaseSync,
+export async function createPost(
+  db: Db,
   userId: number,
   title: string,
   content: string,
-): number {
-  const result = db
-    .prepare("INSERT INTO posts (user_id, title, content, created_at) VALUES (?, ?, ?, ?)")
-    .run(userId, title, content, Date.now());
-  return Number(result.lastInsertRowid);
+): Promise<number> {
+  const [row] = await db(
+    "INSERT INTO posts (user_id, title, content) VALUES ($1, $2, $3) RETURNING id",
+    [userId, title, content],
+  );
+  return Number(row.id);
 }
 
 /** 작성자가 아니거나 글이 없으면 false를 돌려준다. */
-export function updatePost(
-  db: DatabaseSync,
+export async function updatePost(
+  db: Db,
   id: number,
   userId: number,
   title: string,
   content: string,
-): boolean {
-  const result = db
-    .prepare("UPDATE posts SET title = ?, content = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-    .run(title, content, Date.now(), id, userId);
-  return result.changes === 1;
+): Promise<boolean> {
+  const rows = await db(
+    `UPDATE posts SET title = $1, content = $2, updated_at = now()
+     WHERE id = $3 AND user_id = $4 RETURNING id`,
+    [title, content, id, userId],
+  );
+  return rows.length === 1;
 }
 
 /** 작성자가 아니거나 글이 없으면 false를 돌려준다. */
-export function deletePost(db: DatabaseSync, id: number, userId: number): boolean {
-  return (
-    db.prepare("DELETE FROM posts WHERE id = ? AND user_id = ?").run(id, userId)
-      .changes === 1
-  );
+export async function deletePost(db: Db, id: number, userId: number): Promise<boolean> {
+  const rows = await db("DELETE FROM posts WHERE id = $1 AND user_id = $2 RETURNING id", [
+    id,
+    userId,
+  ]);
+  return rows.length === 1;
 }
 
-export function addView(db: DatabaseSync, id: number) {
-  db.prepare("UPDATE posts SET views = views + 1 WHERE id = ?").run(id);
+export async function addView(db: Db, id: number) {
+  await db("UPDATE posts SET views = views + 1 WHERE id = $1", [id]);
 }
 
-export function listComments(db: DatabaseSync, postId: number): Comment[] {
-  return db
-    .prepare(
-      `SELECT comments.id, user_id AS userId, username AS author, content,
-         comments.created_at AS createdAt
-       FROM comments JOIN users ON users.id = comments.user_id
-       WHERE post_id = ? ORDER BY comments.id`,
-    )
-    .all(postId)
-    .map((row) => ({ ...row }) as Comment);
+export async function listComments(db: Db, postId: number): Promise<Comment[]> {
+  return (await db(
+    `SELECT comments.id, user_id AS "userId", username AS author, content,
+       ${epochMs("comments.created_at")} AS "createdAt"
+     FROM comments JOIN users ON users.id = comments.user_id
+     WHERE post_id = $1 ORDER BY comments.id`,
+    [postId],
+  )) as Comment[];
 }
 
 /** 글이 이미 삭제되었으면 false를 돌려준다. */
-export function createComment(
-  db: DatabaseSync,
+export async function createComment(
+  db: Db,
   postId: number,
   userId: number,
   content: string,
-): boolean {
-  return (
-    db
-      .prepare(
-        `INSERT INTO comments (post_id, user_id, content, created_at)
-         SELECT id, ?, ?, ? FROM posts WHERE id = ?`,
-      )
-      .run(userId, content, Date.now(), postId).changes === 1
+): Promise<boolean> {
+  const rows = await db(
+    `INSERT INTO comments (post_id, user_id, content)
+     SELECT id, $2::int, $3::text FROM posts WHERE id = $1 RETURNING id`,
+    [postId, userId, content],
   );
+  return rows.length === 1;
 }
 
-export function deleteComment(db: DatabaseSync, id: number, userId: number): boolean {
-  return (
-    db.prepare("DELETE FROM comments WHERE id = ? AND user_id = ?").run(id, userId)
-      .changes === 1
-  );
+export async function deleteComment(db: Db, id: number, userId: number): Promise<boolean> {
+  const rows = await db("DELETE FROM comments WHERE id = $1 AND user_id = $2 RETURNING id", [
+    id,
+    userId,
+  ]);
+  return rows.length === 1;
 }

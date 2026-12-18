@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { deleteCommentAction, deletePostAction } from "@/app/actions";
 import { CommentForm } from "@/components/comment-form";
 import { DeleteButton } from "@/components/delete-button";
@@ -14,21 +15,24 @@ import { getCurrentUser } from "@/lib/session";
 
 type Props = PageProps<"/posts/[id]">;
 
-async function loadPost(params: Props["params"]) {
-  const id = parseId((await params).id);
+// 제목(metadata)과 본문이 같은 글을 쓰므로 요청마다 한 번만 조회한다.
+const loadPost = cache(async (param: string) => {
+  const id = parseId(param);
   return id ? getPost(getDb(), id) : null;
-}
+});
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const post = await loadPost(params);
+  const post = await loadPost((await params).id);
   return { title: post?.title ?? "글을 찾을 수 없음" };
 }
 
 export default async function PostPage({ params }: Props) {
-  const post = await loadPost(params);
+  const post = await loadPost((await params).id);
   if (!post) notFound();
-  const user = await getCurrentUser();
-  const comments = listComments(getDb(), post.id);
+  const [user, comments] = await Promise.all([
+    getCurrentUser(),
+    listComments(getDb(), post.id),
+  ]);
 
   return (
     <>
