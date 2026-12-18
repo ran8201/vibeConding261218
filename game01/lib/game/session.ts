@@ -3,9 +3,9 @@ import { HEIGHT, IDLE, START_LIVES, WIDTH, createGame, step, type Game, type Inp
 import { createRenderer } from "./render.ts";
 
 export type Phase = "ready" | "playing" | "paused" | "over";
-export type Hud = { phase: Phase; score: number; lives: number; area: number; boss: boolean };
+export type Hud = { phase: Phase; score: number; lives: number; area: number; boss: boolean; shot: number; bomb: number; shield: number };
 
-export const INITIAL_HUD: Hud = { phase: "ready", score: 0, lives: START_LIVES, area: 0, boss: false };
+export const INITIAL_HUD: Hud = { phase: "ready", score: 0, lives: START_LIVES, area: 0, boss: false, shot: 1, bomb: 1, shield: 0 };
 
 const STEP_MS = 1000 / 60;
 
@@ -42,7 +42,14 @@ export function createSession(canvas: HTMLCanvasElement, onHud: (hud: Hud) => vo
   let frame = 0;
 
   function publish() {
-    const next: Hud = { phase, score: game.score, lives: game.lives, area: game.area, boss: game.boss !== null };
+    const next: Hud = {
+      phase,
+      score: game.score,
+      lives: game.lives,
+      area: game.area,
+      boss: game.boss !== null,
+      ...game.power,
+    };
     if ((Object.keys(next) as (keyof Hud)[]).every((key) => next[key] === hud[key])) return;
     hud = next;
     onHud(next);
@@ -86,6 +93,7 @@ export function createSession(canvas: HTMLCanvasElement, onHud: (hud: Hud) => vo
 
   function start() {
     audio.unlock();
+    audio.play(["start"]);
     game = createGame(Date.now() | 0);
     setPhase("playing");
   }

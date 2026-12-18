@@ -2,24 +2,46 @@ import { AREA_LENGTH, elevation } from "./terrain.ts";
 
 /** 게임 규칙. 화면이나 브라우저를 모르며, step 한 번이 1/60초다. */
 
-export const WIDTH = 240;
-export const HEIGHT = 320;
+/** 화면에는 두 배로 키워 800×600으로 보인다. */
+export const WIDTH = 400;
+export const HEIGHT = 300;
 export const RETICLE_DISTANCE = 84;
 export const BOMB_FLIGHT = 30;
 export const START_LIVES = 3;
+export const KILLS_PER_ITEM = 10;
+export const MAX_SHOT = 4;
+export const MAX_BOMB = 3;
+export const MAX_SHIELD = 2;
 
 const SCROLL_SPEED = 0.6;
-const PLAYER_SPEED = 2;
-const DRAG_SPEED = 5;
+const PLAYER_SPEED = 2.4;
+const DRAG_SPEED = 6;
+const START_Y = HEIGHT - 50;
 const PLAYER_TOP = RETICLE_DISTANCE + 10;
-const BLAST_RADIUS = 11;
+const ITEM_BONUS = 1000;
 const BOSS_SCREEN_Y = 84;
 const FIRST_EXTEND = 20000;
 const EXTEND_EVERY = 50000;
 
 export type FlyerKind = "wasp" | "dragonfly" | "moth" | "beetle";
 export type GroundKind = "hive" | "turret" | "tank" | "strider" | "nest";
-export type Sound = "shot" | "bomb" | "hit" | "blast" | "clang" | "crash" | "nest" | "extend" | "boss" | "clear";
+export type ItemKind = "shot" | "bomb" | "shield";
+export type Sound =
+  | "start"
+  | "shot"
+  | "bomb"
+  | "hit"
+  | "blast"
+  | "clang"
+  | "enemyShot"
+  | "item"
+  | "shield"
+  | "crash"
+  | "nest"
+  | "extend"
+  | "boss"
+  | "clear"
+  | "over";
 
 export type Input = {
   left: boolean;
@@ -49,7 +71,9 @@ export type Flyer = Moving & { kind: FlyerKind; age: number; originX: number; fi
 /** 지상 물체는 화면이 아니라 월드 높이(wy)에 붙어 있다. */
 export type Ground = { kind: GroundKind; x: number; wy: number; vx: number; cooldown: number; hidden: boolean };
 export type Bomb = { fromX: number; fromY: number; x: number; wy: number; age: number };
-export type Effect = Point & { kind: "air" | "ground" | "spark" | "big"; age: number; ground: boolean };
+export type Effect = Point & { kind: "air" | "ground" | "spark" | "big"; age: number; ground: boolean; size?: number };
+export type Item = Point & { kind: ItemKind; age: number };
+export type Shot = Point & { vx: number };
 export type Label = Point & { text: string; age: number };
 export type Pod = { dx: number; dy: number; hp: number; cooldown: number };
 export type Boss = { x: number; wy: number; hp: number; maxHp: number; pods: Pod[]; age: number; hurt: number };
@@ -64,7 +88,11 @@ export type Game = {
   nextExtend: number;
   seed: number;
   player: Point & { alive: boolean; respawn: number; invulnerable: number; fireCooldown: number; bank: number };
-  shots: Point[];
+  shots: Shot[];
+  items: Item[];
+  kills: number;
+  /** 기총과 박씨는 1단계부터, 방패는 막을 수 있는 횟수 */
+  power: Record<ItemKind, number>;
   bomb: Bomb | null;
   flyers: Flyer[];
   grounds: Ground[];
@@ -93,8 +121,11 @@ export function createGame(seed = 1): Game {
     lives: START_LIVES,
     nextExtend: FIRST_EXTEND,
     seed,
-    player: { x: WIDTH / 2, y: 262, alive: true, respawn: 0, invulnerable: 90, fireCooldown: 0, bank: 0 },
+    player: { x: WIDTH / 2, y: START_Y, alive: true, respawn: 0, invulnerable: 90, fireCooldown: 0, bank: 0 },
     shots: [],
+    items: [],
+    kills: 0,
+    power: { shot: 1, bomb: 1, shield: 0 },
     bomb: null,
     flyers: [],
     grounds: [],
@@ -144,21 +175,62 @@ function shootAt(game: Game, from: Point) {
     vx: ((player.x - from.x) / distance) * speed,
     vy: ((player.y - from.y) / distance) * speed,
   });
+  game.sounds.push("enemyShot");
+}
+
+export const blastRadius = (game: Game) => 4 + game.power.bomb * 7;
+
+const ITEM_MAX: Record<ItemKind, number> = { shot: MAX_SHOT, bomb: MAX_BOMB, shield: MAX_SHIELD };
+const ITEM_LABEL: Record<ItemKind, string> = { shot: "기총 강화", bomb: "박씨 강화", shield: "방패" };
+
+function dropItem(game: Game, at: Point) {
+  const roll = random(game);
+  const kind: ItemKind = roll < 0.5 ? "shot" : roll < 0.75 ? "bomb" : "shield";
+  game.items.push({ kind, x: clamp(at.x, 14, WIDTH - 14), y: at.y, age: 0 });
+}
+
+function countKill(game: Game, at: Point) {
+  game.kills += 1;
+  if (game.kills % KILLS_PER_ITEM === 0) dropItem(game, at);
+}
+
+function updateItems(game: Game) {
+  const { player, power } = game;
+  game.items = game.items.filter((item) => {
+    item.age += 1;
+    item.y += 0.8;
+    if (!player.alive || !near(item, player, 17)) return item.y < HEIGHT + 12;
+
+    const full = power[item.kind] >= ITEM_MAX[item.kind];
+    if (full) addScore(game, ITEM_BONUS);
+    else power[item.kind] += 1;
+    game.labels.push({ x: item.x, y: item.y - 8, text: full ? String(ITEM_BONUS) : ITEM_LABEL[item.kind], age: 0 });
+    game.sounds.push("item");
+    return false;
+  });
 }
 
 /** 조준점이 지금 부술 수 있는 지상 목표 위에 있는지. 숨은 둥지에도 반응한다. */
 export function reticleLocked(game: Game): boolean {
   const aim = { x: game.player.x, y: game.player.y - RETICLE_DISTANCE };
-  if (game.grounds.some((g) => near(aim, { x: g.x, y: screenY(game, g.wy) }, BLAST_RADIUS + 6))) return true;
+  if (game.grounds.some((g) => near(aim, { x: g.x, y: screenY(game, g.wy) }, blastRadius(game) + 6))) return true;
   return game.boss !== null && bossPartAt(game, game.boss, aim) !== null;
 }
 
 function bossPartAt(game: Game, boss: Boss, at: Point): Pod | "core" | null {
   const y = screenY(game, boss.wy);
-  const pod = boss.pods.find((p) => p.hp > 0 && near(at, { x: boss.x + p.dx, y: y + p.dy }, BLAST_RADIUS + 6));
+  const pod = boss.pods.find((p) => p.hp > 0 && near(at, { x: boss.x + p.dx, y: y + p.dy }, blastRadius(game) + 6));
   if (pod) return pod;
-  return near(at, { x: boss.x, y }, BLAST_RADIUS + 11) ? "core" : null;
+  return near(at, { x: boss.x, y }, blastRadius(game) + 11) ? "core" : null;
 }
+
+/** 기총 단계별 [시작 위치, 옆으로 퍼지는 속도]. 2단계는 연사가 빨라진다. */
+const SHOT_PATTERNS = [
+  [[-4, 0], [4, 0]],
+  [[-4, 0], [4, 0]],
+  [[-4, 0], [4, 0], [-6, -1.1], [6, 1.1]],
+  [[-8, 0], [0, 0], [8, 0], [-7, -1.1], [7, 1.1], [-7, -2.2], [7, 2.2]],
+];
 
 function movePlayer(game: Game, input: Input) {
   const { player } = game;
@@ -167,9 +239,10 @@ function movePlayer(game: Game, input: Input) {
     if (player.respawn <= 0) {
       if (game.lives <= 0) {
         game.over = true;
+        game.sounds.push("over");
         return;
       }
-      Object.assign(player, { x: WIDTH / 2, y: 262, alive: true, invulnerable: 150, fireCooldown: 0 });
+      Object.assign(player, { x: WIDTH / 2, y: START_Y, alive: true, invulnerable: 150, fireCooldown: 0 });
     }
     return;
   }
@@ -194,8 +267,8 @@ function movePlayer(game: Game, input: Input) {
   player.fireCooldown = Math.max(0, player.fireCooldown - 1);
 
   if (input.fire && player.fireCooldown === 0) {
-    player.fireCooldown = 8;
-    game.shots.push({ x: player.x - 4, y: player.y - 8 }, { x: player.x + 4, y: player.y - 8 });
+    player.fireCooldown = game.power.shot > 1 ? 6 : 8;
+    game.shots.push(...SHOT_PATTERNS[game.power.shot - 1].map(([x, vx]) => ({ x: player.x + x, y: player.y - 8, vx })));
     game.sounds.push("shot");
   }
   if (input.bomb && !game.bomb) {
@@ -211,7 +284,15 @@ function movePlayer(game: Game, input: Input) {
 }
 
 function crash(game: Game) {
-  const { player } = game;
+  const { player, power } = game;
+  if (power.shield > 0) {
+    power.shield -= 1;
+    player.invulnerable = 70;
+    game.sounds.push("shield");
+    return;
+  }
+  power.shot = Math.max(1, power.shot - 1);
+  power.bomb = Math.max(1, power.bomb - 1);
   player.alive = false;
   player.respawn = 100;
   game.lives -= 1;
@@ -230,16 +311,16 @@ function spawnWave(game: Game) {
     });
 
   if (game.area > 0 && roll < 0.16) {
-    const count = Math.min(6, 2 + game.area);
+    const count = Math.min(8, 3 + game.area);
     for (let i = 0; i < count; i++) make("beetle", 20 + random(game) * (WIDTH - 40), 0, 1.1, i * 34);
   } else if (roll < 0.46) {
-    for (let i = 0; i < 4; i++) make("wasp", clamp(x + (i % 2 ? 18 : -18), 14, WIDTH - 14), 0, 1.7, i * 16);
+    for (let i = 0; i < 5; i++) make("wasp", clamp(x + (i % 2 ? 26 : -26), 14, WIDTH - 14), 0, 1.7, i * 16);
   } else if (roll < 0.76) {
     const count = Math.min(6, 4 + Math.floor(game.area / 2));
     for (let i = 0; i < count; i++)
-      make("dragonfly", fromLeft ? 16 : WIDTH - 16, fromLeft ? 1.1 : -1.1, 2, i * 11, i === 1 ? 38 : -1);
+      make("dragonfly", fromLeft ? 16 : WIDTH - 16, fromLeft ? 1.9 : -1.9, 2, i * 11, i === 1 ? 38 : -1);
   } else {
-    for (let i = 0; i < 3; i++) make("moth", clamp(x, 60, WIDTH - 60), 0, 0.95, i * 26, 50 + i * 12);
+    for (let i = 0; i < 3; i++) make("moth", clamp(x + (i - 1) * 60, 64, WIDTH - 64), 0, 0.95, i * 26, 50 + i * 12);
   }
 }
 
@@ -282,11 +363,11 @@ function advanceStage(game: Game) {
 
   if (game.tick >= game.nextWave) {
     spawnWave(game);
-    game.nextWave = game.tick + (game.boss ? 330 : Math.max(95, 170 - game.area * 15));
+    game.nextWave = game.tick + (game.boss ? 330 : Math.max(75, 135 - game.area * 12));
   }
   if (!game.boss && game.scroll >= game.nextGround) {
     spawnGround(game);
-    game.nextGround = game.scroll + Math.max(24, 40 - game.area * 3);
+    game.nextGround = game.scroll + Math.max(16, 27 - game.area * 2);
   }
   const due = game.pending.filter((p) => p.at <= game.tick);
   if (due.length) {
@@ -304,7 +385,7 @@ function moveFlyers(game: Game) {
       if (game.player.y - f.y > 90) f.vx = clamp(f.vx + Math.sign(dx) * 0.03, -0.9, 0.9);
       else f.vx = clamp(f.vx - Math.sign(dx || 1) * 0.07, -2, 2);
     } else if (f.kind === "moth") {
-      f.x = f.originX + Math.sin(f.age / 24) * 44;
+      f.x = f.originX + Math.sin(f.age / 24) * 54;
     } else if (f.kind === "dragonfly" && f.age > 45) {
       f.vy = Math.max(-1.4, f.vy - 0.05);
     }
@@ -351,6 +432,7 @@ function updateBoss(game: Game) {
     }
   }
   if (boss.age % 170 === 0) {
+    game.sounds.push("enemyShot");
     const count = Math.min(14, 8 + game.area);
     for (let i = 0; i < count; i++) {
       const angle = ((i + (boss.age % 340 ? 0.5 : 0)) / count) * Math.PI * 2;
@@ -362,9 +444,11 @@ function updateBoss(game: Game) {
 function hitGround(game: Game, at: Point) {
   game.grounds = game.grounds.filter((g) => {
     const y = screenY(game, g.wy);
-    if (!near(at, { x: g.x, y }, BLAST_RADIUS + 6)) return true;
+    if (!near(at, { x: g.x, y }, blastRadius(game) + 6)) return true;
     const points = GROUND_SCORE[g.kind];
     addScore(game, points);
+    if (g.kind === "nest") dropItem(game, { x: g.x, y });
+    else countKill(game, { x: g.x, y });
     game.labels.push({ x: g.x, y, text: String(points), age: 0 });
     game.sounds.push(g.kind === "nest" ? "nest" : "blast");
     return false;
@@ -399,9 +483,12 @@ function hitGround(game: Game, at: Point) {
 }
 
 function updateWeapons(game: Game) {
-  for (const s of game.shots) s.y -= 6;
+  for (const s of game.shots) {
+    s.x += s.vx;
+    s.y -= 6;
+  }
   game.shots = game.shots.filter((s) => {
-    if (s.y < -8) return false;
+    if (s.y < -8 || s.x < -8 || s.x > WIDTH + 8) return false;
     const target = game.flyers.find((f) => near(s, f, FLYER_RADIUS[f.kind] + 3));
     if (!target) return true;
     if (target.kind === "beetle") {
@@ -411,6 +498,7 @@ function updateWeapons(game: Game) {
     }
     game.flyers = game.flyers.filter((f) => f !== target);
     addScore(game, FLYER_SCORE[target.kind]);
+    countKill(game, target);
     game.effects.push({ kind: "air", x: target.x, y: target.y, age: 0, ground: false });
     game.sounds.push("hit");
     return false;
@@ -419,7 +507,7 @@ function updateWeapons(game: Game) {
   if (game.bomb && ++game.bomb.age >= BOMB_FLIGHT) {
     const at = { x: game.bomb.x, y: screenY(game, game.bomb.wy) };
     game.bomb = null;
-    game.effects.push({ kind: "ground", ...at, age: 0, ground: true });
+    game.effects.push({ kind: "ground", ...at, age: 0, ground: true, size: blastRadius(game) + 2 });
     hitGround(game, at);
   }
 }
@@ -459,6 +547,7 @@ export function step(game: Game, input: Input): void {
   updateBullets(game);
   updateWeapons(game);
   checkCrash(game);
+  updateItems(game);
 
   for (const e of game.effects) {
     e.age += 1;

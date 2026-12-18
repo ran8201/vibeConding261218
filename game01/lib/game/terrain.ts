@@ -56,8 +56,8 @@ function biomeAt(wy: number): Biome {
 /** 0보다 작으면 물, 크면 땅이다. */
 export function elevation(x: number, wy: number): number {
   const biome = biomeAt(wy);
-  const center = 120 + Math.sin(wy / 170) * 62 + Math.sin(wy / 67) * 18;
-  const river = Math.max(0, 1 - Math.abs(x - center) / 42) * biome.river;
+  const center = 200 + Math.sin(wy / 170) * 110 + Math.sin(wy / 67) * 22;
+  const river = Math.max(0, 1 - Math.abs(x - center) / 50) * biome.river;
   return fbm(x / 74, wy / 74) - river - biome.water;
 }
 

@@ -3,10 +3,12 @@ import {
   HEIGHT,
   RETICLE_DISTANCE,
   WIDTH,
+  blastRadius,
   reticleLocked,
   screenY,
   type Boss,
   type Game,
+  type ItemKind,
 } from "./engine.ts";
 import { PALETTE, SPRITES, type SpriteName } from "./sprites.ts";
 import { elevation, hash, surfaceAt } from "./terrain.ts";
@@ -14,7 +16,8 @@ import { elevation, hash, surfaceAt } from "./terrain.ts";
 type Rgb = readonly [number, number, number];
 type Sprite = { image: HTMLCanvasElement; shadow: HTMLCanvasElement };
 
-const CHUNK = 64;
+const CHUNK = 32;
+const ITEM_SPRITES: Record<ItemKind, SpriteName> = { shot: "itemShot", bomb: "itemBomb", shield: "itemShield" };
 const FIELDS: Rgb[] = [
   [126, 168, 72],
   [150, 184, 84],
@@ -118,6 +121,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     }
   }
 
+  function ring(x: number, y: number, radius: number, color: string) {
+    ctx.fillStyle = color;
+    for (let i = 0; i < 40; i++) {
+      const angle = (i / 40) * Math.PI * 2;
+      ctx.fillRect(Math.round(x + Math.cos(angle) * radius), Math.round(y + Math.sin(angle) * radius), 1, 1);
+    }
+  }
+
   function line(x0: number, y0: number, x1: number, y1: number, color: string, size = 1) {
     const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
     ctx.fillStyle = color;
@@ -186,12 +197,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     const x = Math.round(game.player.x);
     const y = Math.round(game.player.y - RETICLE_DISTANCE);
     const locked = reticleLocked(game);
+    const size = blastRadius(game) - 3;
     for (const [dx, dy, color] of [[1, 1, PALETTE.k], [0, 0, locked ? "#ff4a2e" : PALETTE.w]] as const) {
       ctx.fillStyle = color;
       for (const sx of [-1, 1])
         for (const sy of [-1, 1]) {
-          ctx.fillRect(x + dx + (sx < 0 ? -8 : 4), y + dy + sy * 8, 5, 1);
-          ctx.fillRect(x + dx + sx * 8, y + dy + (sy < 0 ? -8 : 4), 1, 5);
+          ctx.fillRect(x + dx + (sx < 0 ? -size : size - 4), y + dy + sy * size, 5, 1);
+          ctx.fillRect(x + dx + sx * size, y + dy + (sy < 0 ? -size : size - 4), 1, 5);
         }
       ctx.fillRect(x + dx, y + dy, 1, 1);
     }
@@ -205,7 +217,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         continue;
       }
       const life = e.kind === "big" ? 44 : 22;
-      const size = e.kind === "big" ? 26 : e.kind === "ground" ? 13 : 11;
+      const size = e.size ?? (e.kind === "big" ? 26 : 11);
       const t = e.age / life;
       if (t < 0.45) {
         disc(e.x, e.y, Math.ceil(size * (0.35 + t)), PALETTE.r);
@@ -251,6 +263,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         width,
         image.height,
       );
+      // 남은 방패 수만큼 고리를 두른다.
+      for (let i = 0; i < game.power.shield; i++) ring(player.x, player.y, 14 + i * 3, i ? PALETTE.c : "#7fb4ff");
+    }
+  }
+
+  function drawItems(game: Game) {
+    for (const item of game.items) {
+      const y = item.y + Math.sin(item.age / 10) * 1.5;
+      if (item.age % 30 < 15) ring(item.x, y, 10, PALETTE.y);
+      put(sprites[ITEM_SPRITES[item.kind]].image, item.x, y);
     }
   }
 
@@ -263,7 +285,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   }
 
   function drawLabels(game: Game) {
-    ctx.font = "bold 9px ui-monospace, monospace";
+    ctx.font = "bold 11px sans-serif";
     ctx.textAlign = "center";
     for (const l of game.labels) {
       const y = Math.round(l.y - 8 - l.age / 6);
@@ -285,6 +307,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       if (game.player.alive) drawReticle(game);
       drawAir(game);
       drawEffects(game, false);
+      drawItems(game);
       drawBullets(game);
       drawLabels(game);
     },

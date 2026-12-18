@@ -145,7 +145,7 @@ test("오래 진행해도 물체가 쌓이지 않고 좌표가 깨지지 않는�
   for (let i = 0; i < 60 * 600; i++) {
     game.player.invulnerable = 10;
     const boss = game.boss;
-    const target = boss ? { x: boss.x, y: 84 + RETICLE_DISTANCE } : { x: 120 + Math.sin(i / 50) * 100, y: 250 };
+    const target = boss ? { x: boss.x, y: 84 + RETICLE_DISTANCE } : { x: 200 + Math.sin(i / 50) * 170, y: 230 };
     step(game, { ...IDLE, fire: true, bomb: true, target });
     mostObjects = Math.max(mostObjects, game.flyers.length + game.grounds.length + game.bullets.length);
   }
